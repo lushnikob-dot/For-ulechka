@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Для Улечки 🎄</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    background-color: #05070d;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: Consolas, 'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Courier New', monospace;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  .scene {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 8px 6px 14px;
+  }
+
+  canvas {
+    display: block;
+  }
+
+  .message-wrap {
+    min-height: 3.4em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 14px 0;
+    text-align: center;
+    max-width: 94vw;
+  }
+
+  .final-message {
+    font-size: clamp(14px, 3.9vw, 20px);
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    line-height: 1.4;
+    color: #ffe2a8;
+    text-shadow:
+      0 0 10px rgba(255, 196, 90, 0.65),
+      0 0 24px rgba(255, 120, 150, 0.45);
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+    transition: opacity 1.5s ease-out, transform 1.5s ease-out, filter 1.5s ease-out;
+    text-wrap: balance;
+  }
+
+  .final-message.visible {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+</style>
+</head>
+<body>
+
+<div class="scene">
+  <canvas id="asciiCanvas"></canvas>
+  <div class="message-wrap">
+    <div class="final-message" id="finalMessage">
+      Спасибо, что ты появилась в моём мире🥰
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('asciiCanvas');
+  const ctx = canvas.getContext('2d');
+  const messageEl = document.getElementById('finalMessage');
+
+  // Размеры ASCII-сетки (оптимально для читаемости слов на телефоне и ПК)
+  const COLS = 67;
+  const ROWS = 54;
+  const CX = 33; // Центральная колонка
+
+  // Слова для хвои (в точном регистре из запроса)
+  const WORDS = ['Улечка', 'ульяна', 'кошечка', 'киса'];
+  const NEEDLES = ['*', '+', '·', '.'];
+
+  // Строки кода для спиральной гирлянды
+  const CODE_RIBBONS = [
+    'if(Уля){<3}',
+    'while(true){hug(киса);}',
+    'const love=()=>"Улечка"+♥;',
+    'if(ты_рядом){world.shine(∞);/*♥*/}'
+  ];
+
+  // Палитра игрушек
+  const ORNAMENT_PALETTE = [
+    { r: 255, g: 58,  b: 76,  char: '@' }, // Рубиновый красный
+    { r: 255, g: 192, b: 45,  char: '@' }, // Тёплое золото
+    { r: 56,  g: 182, b: 255, char: 'O' }, // Сапфировый голубой
+    { r: 255, g: 82,  b: 182, char: '*' }, // Розовый неон
+    { r: 255, g: 125, b: 40,  char: '0' }, // Янтарный
+    { r: 90,  g: 245, b: 210, char: '@' }  // Бирюзовый
+  ];
+
+  // Хранилище статической структуры сцены
+  const grid = Array.from({ length: ROWS }, () =>
+    Array.from({ length: COLS }, () => null)
+  );
+  const lights = []; // Источники света (звезда, игрушки, гирлянда)
+
+  // Псевдослучайный генератор для стабильного узора
+  function hash(x, y) {
+    let n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return n - Math.floor(n);
+  }
+
+  function clamp(v, min, max) {
+    return v < min ? min : v > max ? max : v;
+  }
+
+  function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  // Упаковка ЦЕЛЫХ слов в ширину ветки ёлки
+  function packBranchWords(width, rowSeed) {
+    if (width <= 0) return '';
+    if (width === 1) return '*';
+    if (width === 2) return '*+';
+    if (width === 3) return '+*+';
+
+    const chosen = [];
+    let usedLen = 0;
+    let idx = rowSeed % WORDS.length;
+    let safety = 0;
+
+    while (safety++ < 25) {
+      let fittedWord = null;
+      // Пробуем слова по очереди, чтобы плотно заполнить ветку без обрезки букв
+      for (let k = 0; k < WORDS.length; k++) {
+        const candidate = WORDS[(idx + k) % WORDS.length];
+        const sep = chosen.length > 0 ? 1 : 0;
+        if (usedLen + sep + candidate.length <= width) {
+          fittedWord = candidate;
+          idx = (idx + k + 1) % WORDS.length;
+          break;
+        }
+      }
+      if (!fittedWord) break;
+      if (chosen.length > 0) usedLen += 1;
+      chosen.push(fittedWord);
+      usedLen += fittedWord.length;
+    }
+
+    // Собираем строку с тонкими хвойными разделителями
+    let core = '';
+    const charsMeta = [];
+    chosen.forEach((word, wIdx) => {
+      if (wIdx > 0) {
+        const sepChar = NEEDLES[(rowSeed + wIdx) % NEEDLES.length];
+        core += sepChar;
+        charsMeta.push({ ch: sepChar, isSep: true, wordIdx: -1 });
+      }
+      for (let i = 0; i < word.length; i++) {
+        core += word[i];
+        charsMeta.push({ ch: word[i], isSep: false, wordIdx: wIdx });
+      }
+    });
+
+    // Оставшиеся 1-3 символа по краям превращаем в пушистые кончики еловых лап
+    const rem = width - charsMeta.length;
+    const padLeft = Math.floor(rem / 2);
+    const padRight = rem - padLeft;
+
+    const result = [];
+    for (let i = 0; i < padLeft; i++) {
+      result.push({ ch: i === 0 ? '.' : '*', isSep: true, isTip: true, wordIdx: -1 });
+    }
+    for (const item of charsMeta) result.push(item);
+    for (let i = 0; i < padRight; i++) {
+      result.push({ ch: i === padRight - 1 ? '.' : '+', isSep: true, isTip: true, wordIdx: -1 });
+    }
+    return result;
+  }
+
+  // Полуширина ярусной ёлки на строке r (r от 6 до 44)
+  function getTreeHalfWidth(r) {
+    const u = (r - 6) / 38; // 0.0 (верхушка) -> 1.0 (низ)
+    if (u < 0.07) {
+      return Math.round(1.5 + u * 35);
+    }
+    const tiers = 6.3;
+    const tierPhase = (u * tiers) % 1;
+    // Плавный изгиб каждого елового яруса
+    const scallop = 0.78 + 0.25 * Math.pow(tierPhase, 0.72) - (tierPhase > 0.9 ? (tierPhase - 0.9) * 0.7 : 0);
+    const base = 2.4 + Math.pow(u, 0.94) * 24.8;
+    return Math.round(base * scallop);
+  }
+
+  // 1. Создаём золотую звезду на макушке (как на референсе)
+  function buildStar() {
+    const starPattern = [
+      { r: 1, text: '###' },
+      { r: 2, text: '*###@###*' },
+      { r: 3, text: '*#@@@#*' },
+      { r: 4, text: '*##@#@##*' },
+      { r: 5, text: '*#v#*#*' }
+    ];
+
+    starPattern.forEach(({ r, text }) => {
+      const startCol = CX - Math.floor(text.length / 2);
+      for (let i = 0; i < text.length; i++) {
+        const c = startCol + i;
+        const ch = text[i];
+        if (ch === ' ') continue;
+        const dist = Math.hypot(c - CX, (r - 3) * 1.3);
+        const core = ch === '@' ? 1 : ch === '#' ? 0.88 : 0.7;
+        grid[r][c] = {
+          type: 'star',
+          ch,
+          r: 255,
+          g: Math.round(205 + core * 45),
+          b: Math.round(95 + core * 115),
+          appearStart: 0.25 + dist * 0.08,
+          appearDur: 0.75,
+          glow: ch === '@' || (r === 3 && Math.abs(c - CX) <= 1)
+        };
+      }
+    });
+
+    lights.push({
+      c: CX, r: 3,
+      cr: 255, cg: 210, cb: 90,
+      radius: 6.5,
+      appearStart: 0.3, appearDur: 0.8,
+      type: 'star'
+    });
+  }
+
+  // 2. Создаём 3D-хвою из слов Улечка, ульяна, кошечка, киса
+  function buildWordTree() {
+    for (let r = 6; r <= 44; r++) {
+      const u = (r - 6) / 38;
+      const hw = getTreeHalfWidth(r);
+      const jitterL = r > 10 ? Math.floor(hash(r, 1) * 1.6) : 0;
+      const jitterR = r > 10 ? Math.floor(hash(r, 2) * 1.6) : 0;
+
+      const leftCol = clamp(CX - hw - jitterL, 2, COLS - 3);
+      const rightCol = clamp(CX + hw + jitterR, 2, COLS - 3);
+      const width = rightCol - leftCol + 1;
+
+      const packed = packBranchWords(width, r * 3 + Math.floor(r / 2));
+
+      for (let i = 0; i < packed.length; i++) {
+        const c = leftCol + i;
+        // Волнистый нижний край кроны на последней строке
+        if (r === 44 && Math.sin(c * 0.85) > 0.45) continue;
+
+        const item = packed[i];
+        const nx = hw > 0 ? (c - CX) / (hw + 1) : 0; // -1..1 по горизонтали конуса
+        const nz = Math.sqrt(Math.max(0.05, 1 - nx * nx));
+
+        // 3D освещение конуса (свет слева-спереди-сверху + тень под ярусами)
+        const tierPhase = ((u * 6.3) % 1);
+        const tierShade = 0.72 + 0.34 * tierPhase;
+        const directional = clamp(nx * -0.28 + nz * 0.88 + 0.15, 0.35, 1.15);
+        const wordTint = (item.wordIdx % 2 === 0) ? 1.06 : 0.94;
+        let shade = directional * tierShade * wordTint;
+
+        if (item.isSep) shade *= 0.68;
+        if (item.isTip) shade *= 0.85;
+
+        const gr = Math.round(clamp(22 + shade * 42, 18, 95));
+        const gg = Math.round(clamp(78 + shade * 118, 65, 225));
+        const gb = Math.round(clamp(38 + shade * 58, 30, 120));
+
+        grid[r][c] = {
+          type: 'tree',
+          ch: item.ch,
+          r: gr,
+          g: gg,
+          b: gb,
+          appearStart: 0.75 + u * 2.35 + Math.abs(nx) * 0.28 + hash(c, r) * 0.15,
+          appearDur: 0.68
+        };
+      }
+    }
+  }
+
+  // 3. Ствол и подарочные коробки под ёлкой (как на картинке)
+  function buildTrunkAndGifts() {
+    // Ствол по центру
+    for (let r = 44; r <= 50; r++) {
+      for (let c = CX - 2; c <= CX + 2; c++) {
+        if (r === 44 && grid[r][c]) continue;
+        const edge = Math.abs(c - CX) === 2;
+        const ch = edge ? '|' : ( (r + c) % 2 === 0 ? '#' : '+' );
+        const shade = r === 45 ? 0.7 : 1.0;
+        grid[r][c] = {
+          type: 'trunk',
+          ch,
+          r: Math.round(145 * shade),
+          g: Math.round(92 * shade),
+          b: Math.round(52 * shade),
+          appearStart: 3.25 + (r - 44) * 0.07,
+          appearDur: 0.55
+        };
+      }
+    }
+
+    // Функция отрисовки коробки с ленточкой
+    function addGiftBox(c1, c2, r1, r2, boxRGB, ribbonRGB, delay) {
+      const midC = Math.floor((c1 + c2) / 2);
+      const midR = Math.floor((r1 + r2) / 2);
+      const chars = ['#', '%', '@', 'X', '+'];
+
+      for (let r = r1; r <= r2; r++) {
+        for (let c = c1; c <= c2; c++) {
+          const isRibbon = (c === midC || c === midC + 1 || r === midR);
+          const light = 0.82 + 0.25 * hash(c, r);
+          const col = isRibbon ? ribbonRGB : boxRGB;
+          grid[r][c] = {
+            type: 'gift',
+            ch: isRibbon ? '+' : chars[(c + r) % chars.length],
+            r: Math.round(clamp(col[0] * light, 0, 255)),
+            g: Math.round(clamp(col[1] * light, 0, 255)),
+            b: Math.round(clamp(col[2] * light, 0, 255)),
+            appearStart: delay + (r - r1) * 0.06,
+            appearDur: 0.6
+          };
+        }
+      }
+      // Бантик сверху коробки
+      if (r1 - 1 >= 0) {
+        const bow = '~*+~';
+        for (let i = 0; i < bow.length; i++) {
+          const bc = midC - 1 + i;
+          if (bc >= c1 && bc <= c2) {
+            grid[r1 - 1][bc] = {
+              type: 'gift',
+              ch: bow[i],
+              r: ribbonRGB[0], g: ribbonRGB[1], b: ribbonRGB[2],
+              appearStart: delay, appearDur: 0.6
+            };
+          }
+        }
+      }
+    }
+
+    // Маленький оливково-золотой подарок слева
+    addGiftBox(10, 17, 46, 49, [138, 168, 62], [245, 205, 95], 3.45);
+    // Синий подарок с золотой лентой левее ствола
+    addGiftBox(19, 28, 45, 50, [48, 118, 235], [255, 208, 90], 3.55);
+    // Высокий красный подарок с золотой лентой справа (как на скриншоте)
+    addGiftBox(46, 56, 43, 50, [228, 56, 58], [255, 205, 85], 3.6);
+  }
+
+  // 4. Спиральная 3D-гирлянда из кода
+  function buildCodeGarland() {
+    const passes = [
+      { rStart: 10, rEnd: 13, code: CODE_RIBBONS[0], pIdx: 0 },
+      { rStart: 17, rEnd: 22, code: CODE_RIBBONS[1], pIdx: 1 },
+      { rStart: 25, rEnd: 31, code: CODE_RIBBONS[2], pIdx: 2 },
+      { rStart: 34, rEnd: 41, code: CODE_RIBBONS[3], pIdx: 3 }
+    ];
+
+    let totalSteps = 0;
+    const garlandNodes = [];
+
+    passes.forEach(({ rStart, rEnd, code }) => {
+      const rMid = (rStart + rEnd) / 2;
+      const hwStart = Math.max(3, getTreeHalfWidth(rStart) - 1);
+      const hwEnd = Math.max(4, getTreeHalfWidth(rEnd) - 1);
+      const cStart = CX - hwStart;
+      const cEnd = CX + hwEnd;
+      const span = cEnd - cStart + 1;
+
+      for (let step = 0; step < span; step++) {
+        const t = span > 1 ? step / (span - 1) : 0;
+        const c = cStart + step;
+        // Плавный прогиб гирлянды по дуге конуса
+        const sag = Math.sin(t * Math.PI) * 1.15;
+        const r = Math.round(rStart + t * (rEnd - rStart) + sag);
+        if (r < 6 || r > 43 || c < 2 || c >= COLS - 2) continue;
+
+        const ch = code[step % code.length];
+        garlandNodes.push({ r, c, ch, idx: totalSteps++ });
+      }
+    });
+
+    garlandNodes.forEach((node, i) => {
+      const progress = i / Math.max(1, garlandNodes.length - 1);
+      const ch = node.ch;
+
+      // Подсветка синтаксиса кода в тёплых гирляндных тонах
+      let cr = 255, cg = 214, cb = 102; // Тёплое золото по умолчанию
+      if (ch === '♥' || ch === '<' || ch === '3' || ch === '∞') {
+        cr = 255; cg = 105; cb = 140;   // Розово-коралловые сердечки
+      } else if ('(){}=>;+/*'.includes(ch)) {
+        cr = 255; cg = 244; cb = 195;   // Искрящиеся скобки и операторы
+      } else if (/[А-Яа-яЁё]/.test(ch)) {
+        cr = 135; cg = 238; cb = 255;   // Нежно-голубой неон для русских имён в коде
+      }
+
+      const appearStart = 3.9 + progress * 1.55;
+      grid[node.r][node.c] = {
+        type: 'garland',
+        ch,
+        r: cr, g: cg, b: cb,
+        appearStart,
+        appearDur: 0.55,
+        garlandPos: progress,
+        sparkle: i % 5 === 0
+      };
+
+      if (i % 3 === 0) {
+        lights.push({
+          c: node.c, r: node.r,
+          cr, cg, cb,
+          radius: 3.2,
+          appearStart,
+          appearDur: 0.55,
+          type: 'garland',
+          phase: progress * 14
+        });
+      }
+    });
+  }
+
+  // 5. Ёлочные игрушки (плавно зажигаются и освещают слова вокруг)
+  function buildOrnaments() {
+    const spots = [
+      [8,  0],
+      [11, -3], [12, 3],
+      [15, -5], [15, 1], [16, 6],
+      [19, -8], [20, -2], [20, 4], [21, 9],
+      [23, -10], [24, -4], [24, 3], [24, 10],
+      [28, -13], [28, -6], [29, 1], [28, 8], [29, 13],
+      [32, -15], [33, -8], [33, 0], [32, 7], [33, 15],
+      [37, -18], [38, -10], [37, -2], [38, 6], [37, 13], [38, 19],
+      [41, -21], [42, -13], [41, -4], [42, 5], [41, 14], [42, 21]
+    ];
+
+    spots.forEach(([r, offset], idx) => {
+      const c = CX + offset;
+      if (r < 7 || r > 43 || c < 3 || c >= COLS - 3) return;
+      const cell = grid[r][c];
+      if (!cell || cell.type === 'garland') return;
+
+      const pal = ORNAMENT_PALETTE[idx % ORNAMENT_PALETTE.length];
+      const appearStart = 4.75 + (idx / spots.length) * 1.45 + hash(c, r) * 0.2;
+
+      grid[r][c] = {
+        type: 'ornament',
+        ch: pal.char,
+        r: pal.r, g: pal.g, b: pal.b,
+        appearStart,
+        appearDur: 0.65,
+        phase: idx * 1.7
+      };
+
+      lights.push({
+        c, r,
+        cr: pal.r, cg: pal.g, cb: pal.b,
+        radius: 4.2,
+        appearStart,
+        appearDur: 0.65,
+        type: 'ornament',
+        phase: idx * 1.7
+      });
+    });
+  }
+
+  // 6. Снежная земля из точек внизу (как на картинке)
+  function buildSnowGround() {
+    for (let r = 49; r <= 53; r++) {
+      for (let c = 1; c < COLS - 1; c++) {
+        if (grid[r][c]) continue;
+        const density = 1 - (r - 49) * 0.16;
+        if (hash(c * 3, r * 7) < 0.62 * density) {
+          const ch = hash(c, r) > 0.82 ? '-' : '.';
+          grid[r][c] = {
+            type: 'ground',
+            ch,
+            r: 86, g: 96, b: 118,
+            appearStart: 0.2 + hash(c, r) * 0.9,
+            appearDur: 0.8
+          };
+        }
+      }
+    }
+  }
+
+  // Предрасчёт освещения соседних букв от игрушек, гирлянды и звезды
+  function bakeLightLinks() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = grid[r][c];
+        if (!cell || (cell.type !== 'tree' && cell.type !== 'trunk')) continue;
+        cell.influences = [];
+        for (let i = 0; i < lights.length; i++) {
+          const L = lights[i];
+          const dist = Math.hypot((c - L.c) * 0.72, r - L.r);
+          if (dist < L.radius) {
+            const weight = Math.pow(1 - dist / L.radius, 2) * (L.type === 'garland' ? 0.28 : 0.48);
+            if (weight > 0.03) {
+              cell.influences.push({ light: L, weight });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Фоновые звёзды и падающий ASCII-снег
+  const bgParticles = Array.from({ length: 125 }, (_, i) => ({
+    x: hash(i, 10) * COLS,
+    y: hash(i, 20) * (ROWS - 5),
+    speed: 0.55 + hash(i, 30) * 1.35,
+    sway: 0.3 + hash(i, 40) * 0.8,
+    phase: hash(i, 50) * Math.PI * 2,
+    ch: ['.', '*', '+', '·', "'"][i % 5],
+    bright: 0.4 + hash(i, 60) * 0.6
+  }));
+
+  buildStar();
+  buildWordTree();
+  buildTrunkAndGifts();
+  buildCodeGarland();
+  buildOrnaments();
+  buildSnowGround();
+  bakeLightLinks();
+
+  // Адаптивный расчёт размеров Canvas под любой экран
+  let cellW = 8, cellH = 14, fontSize = 12;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const maxW = window.innerWidth - 12;
+    const msgSpace = window.innerWidth < 480 ? 68 : 58;
+    const maxH = window.innerHeight - msgSpace - 20;
+
+    // Пропорции моноширинного символа (~0.57 ширина к высоте)
+    const charAspect = 0.57;
+    let calcCellH = Math.min(maxH / ROWS, (maxW / COLS) / charAspect);
+    calcCellH = Math.max(8, calcCellH);
+
+    cellH = calcCellH;
+    cellW = calcCellH * charAspect;
+    fontSize = calcCellH * 0.92;
+
+    const cssW = Math.ceil(COLS * cellW);
+    const cssH = Math.ceil(ROWS * cellH);
+
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  const startTime = performance.now();
+  let lastTime = startTime;
+  let messageShown = false;
+
+  function render(now) {
+    const elapsed = (now - startTime) / 1000;
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    // Показываем финальную надпись на 7.0 секунде (полностью проявится к 8.5 сек < 10 сек)
+    if (!messageShown && elapsed >= 7.0) {
+      messageShown = true;
+      messageEl.classList.add('visible');
+    }
+
+    const width = COLS * cellW;
+    const height = ROWS * cellH;
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.font = `${fontSize.toFixed(2)}px Consolas, 'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Courier New', monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // 1. Рисуем падающий ASCII-снег и мерцающие звёзды на фоне
+    const skyAlpha = clamp(elapsed / 0.9, 0, 1);
+    for (let i = 0; i < bgParticles.length; i++) {
+      const p = bgParticles[i];
+      p.y += p.speed * dt;
+      if (p.y > ROWS - 5) {
+        p.y = -0.5;
+        p.x = (p.x + 17.3) % COLS;
+      }
+
+      const col = Math.floor(p.x + Math.sin(elapsed * p.sway + p.phase) * 0.8);
+      const row = Math.floor(p.y);
+      if (col < 0 || col >= COLS || row < 0 || row >= ROWS) continue;
+
+      // Не рисуем снег поверх уже проявившейся ёлки
+      const existing = grid[row][col];
+      if (existing && elapsed > existing.appearStart + 0.2) continue;
+
+      const twinkle = 0.55 + 0.45 * Math.sin(elapsed * 2.6 + p.phase);
+      const a = skyAlpha * p.bright * twinkle * 0.72;
+      ctx.fillStyle = `rgba(150, 165, 195, ${a.toFixed(3)})`;
+      ctx.fillText(p.ch, (col + 0.5) * cellW, (row + 0.5) * cellH);
+    }
+
+    // 2. Обновляем текущую яркость источников света
+    for (let i = 0; i < lights.length; i++) {
+      const L = lights[i];
+      const raw = clamp((elapsed - L.appearStart) / L.appearDur, 0, 1);
+      let pulse = 1;
+      if (L.type === 'ornament') {
+        pulse = 0.84 + 0.16 * Math.sin(elapsed * 3.2 + L.phase);
+      } else if (L.type === 'garland') {
+        pulse = 0.82 + 0.18 * Math.sin(elapsed * 4.2 - L.phase);
+      } else if (L.type === 'star') {
+        pulse = 0.9 + 0.1 * Math.sin(elapsed * 2.8);
+      }
+      L.activePower = easeOutCubic(raw) * pulse;
+    }
+
+    // 3. Мягкое свечение (ореолы) позади звезды и игрушек
+    for (let i = 0; i < lights.length; i++) {
+      const L = lights[i];
+      if (L.activePower <= 0.02 || L.type === 'garland') continue;
+
+      const x = (L.c + 0.5) * cellW;
+      const y = (L.r + 0.5) * cellH;
+      const rad = (L.type === 'star' ? 3.4 : 2.1) * cellH;
+
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      const alpha = (L.type === 'star' ? 0.34 : 0.24) * L.activePower;
+      grad.addColorStop(0, `rgba(${L.cr}, ${L.cg}, ${L.cb}, ${alpha.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${L.cr}, ${L.cg}, ${L.cb}, 0)`);
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4. Отрисовка всех символов ёлки, гирлянды, игрушек и подарков
+    for (let r = 0; r < ROWS; r++) {
+      const cy = (r + 0.5) * cellH;
+      for (let c = 0; c < COLS; c++) {
+        const cell = grid[r][c];
+        if (!cell) continue;
+
+        const progress = clamp((elapsed - cell.appearStart) / cell.appearDur, 0, 1);
+        if (progress <= 0) continue;
+
+        const alpha = easeOutCubic(progress);
+        let cr = cell.r;
+        let cg = cell.g;
+        let cb = cell.b;
+
+        // Добавляем живой отсвет от ближайших игрушек и гирлянды на зелёные буквы слов
+        if (cell.influences) {
+          for (let k = 0; k < cell.influences.length; k++) {
+            const inf = cell.influences[k];
+            const p = inf.light.activePower * inf.weight;
+            if (p > 0.01) {
+              cr += inf.light.cr * p * 0.65;
+              cg += inf.light.cg * p * 0.45;
+              cb += inf.light.cb * p * 0.55;
+            }
+          }
+        }
+
+        // Бегущая волна огоньков по гирлянде из кода
+        if (cell.type === 'garland') {
+          const wave = 0.85 + 0.25 * Math.sin(elapsed * 4.2 - cell.garlandPos * 16);
+          cr *= wave;
+          cg *= wave;
+          cb *= wave;
+        } else if (cell.type === 'ornament') {
+          const pop = 0.88 + 0.22 * Math.sin(elapsed * 3.2 + cell.phase);
+          cr = cr * pop + 35;
+          cg = cg * pop + 35;
+          cb = cb * pop + 35;
+        }
+
+        // Лёгкая вспышка яркости в момент появления буквы
+        const flash = (1 - progress) * 45;
+        const fr = Math.round(clamp(cr + flash, 0, 255));
+        const fg = Math.round(clamp(cg + flash, 0, 255));
+        const fb = Math.round(clamp(cb + flash, 0, 255));
+
+        ctx.fillStyle = `rgba(${fr}, ${fg}, ${fb}, ${alpha.toFixed(3)})`;
+        ctx.fillText(cell.ch, (c + 0.5) * cellW, cy);
+      }
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
